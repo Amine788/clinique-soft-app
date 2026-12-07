@@ -121,7 +121,8 @@ router.get('/:id/stats', authenticateJWT, authorizeRole('doctor'), async (req, r
         const rdvParId = new Map(rdvs.map(r => [r.id, r]));
         const lignes = rdvs.length ? await LigneFacture.findAll({
             where: { sourceType: 'consultation', sourceId: { [Op.in]: [...rdvParId.keys()] } },
-            include: [{ model: Facture, attributes: [], where: { statut: { [Op.ne]: 'annulee' } } }],
+            // LigneFacture n'a pas de clinic_id : la clinique est vérifiée sur la facture parente
+            include: [{ model: Facture, attributes: [], required: true, where: inClinic(req, { statut: { [Op.ne]: 'annulee' } }) }],
         }) : [];
         const honorairesParMois = {};
         for (const l of lignes) {
