@@ -106,13 +106,15 @@ Ne jamais versionner un fichier `.env` rempli.
 | `DB_HOST`, `DB_PORT` | Hôte et port MySQL (hors Docker) |
 | `DATABASE_URL` | Optionnel : URL PostgreSQL, remplace la configuration MySQL |
 | `TZ` / `CLINIC_TZ` | Fuseau de la clinique (défaut `Africa/Casablanca`) |
-| `JWT_SECRET` | Secret de signature des sessions : obligatoire, long et aléatoire |
+| `JWT_SECRET` | Secret de signature des sessions, propre à NextClinic : obligatoire, aléatoire, 32 caractères minimum (sinon refus de démarrer en production) |
 | `JWT_EXPIRES_IN` | Durée d'une session (défaut `8h`) |
 | `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` | Super-administrateur créé au premier démarrage s'il n'en existe aucun (12 caractères minimum) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Serveur d'envoi des e-mails (prioritaires sur Gmail) |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Alternative : compte Gmail et mot de passe d'application |
 | `EMAIL_FROM` | Adresse d'expédition (si `SMTP_USER` n'est pas une adresse e-mail) |
-| `ADMIN_NOTIFICATION_EMAIL` | Destinataire des notifications internes (nouvelle clinique inscrite) |
+| `ADMIN_NOTIFICATION_EMAIL` | Destinataire des notifications internes (nouvelle clinique inscrite) et des alertes de plafond d'envoi |
+| `SMTP_MAX_PAR_HEURE`, `SMTP_MAX_PAR_JOUR` | Plafonds d'envoi d'e-mails (défaut 100 / 450) : au-delà, file d'attente et alerte |
+| `SMTP_RESERVE_COMPTES_POURCENT` | Part du plafond réservée aux e-mails de compte (défaut 20) |
 | `ANTHROPIC_API_KEY`, `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT_MS` | Lecture automatique de la CIN et assistant IA ; optionnels (sans clé, ces fonctions répondent 503) |
 | `BACKUP_DIR`, `RETENTION_JOURS`, `BACKUP_RSYNC_DEST` | Sauvegardes : dossier sur le serveur, durée de conservation, copie hors du serveur (`scripts/backup.sh`) |
 | `VITE_API_URL` | Front seulement, si le front est servi sur un autre domaine que l'API (vide avec Docker) |

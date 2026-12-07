@@ -4,12 +4,11 @@ import { User, Clinic } from '../models/index.js';
 import { trialEndFor, TRIAL_EXPIRED_MESSAGE } from '../config/trial.js';
 import { sessionRevoquee } from '../services/sessions.js';
 
-// Secret de signature des sessions : obligatoire, sans valeur par défaut. Un secret écrit dans le code
-// permettrait à quiconque le lit de fabriquer une session valide pour n'importe quel compte.
-const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET || JWT_SECRET === 'change-me') {
-    throw new Error('JWT_SECRET manquant ou laissé à « change-me » : définissez un secret long et aléatoire (server/.env ou variables de l\'hébergeur).');
-}
+import { secretJwt } from '../config/secrets.js';
+
+// Secret de signature des sessions : obligatoire, sans valeur par défaut, refusé s'il est faible en production
+// (config/secrets.js). Le serveur ne démarre pas sans lui.
+const JWT_SECRET = secretJwt();
 
 // Middleware: Vérifie que le token JWT est valide et injecte clinic_id
 export async function authenticateJWT(req, res, next) {

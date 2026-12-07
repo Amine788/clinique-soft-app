@@ -1,17 +1,76 @@
 import { createEmailTransport, emailConfiguration } from './emailTransport.js';
+import { creerFileEmails, stockageSequelize, destinataireAlertes } from './fileEmails.js';
+import { serviceError } from './externalConfig.js';
+import { FileEmail } from '../models/fileEmail.js';
+import { minuitClinique } from './dates.js';
 
-// Adresse d'envoi unique de la plateforme NextClinic (ex. clinique@erp…) : bienvenue et lien de mot de passe
-// des nouvelles cliniques, invitations du personnel, puis e-mails patients au nom de chaque clinique.
-// Gmail par défaut (GMAIL_USER + mot de passe d'application) ; autre fournisseur : SMTP_HOST / SMTP_PORT.
+// Adresse d'envoi propre à NextClinic (EMAIL_FROM, compte SMTP_* dédié, jamais partagé avec un autre produit) :
+// bienvenue et lien de mot de passe des nouvelles cliniques, invitations du personnel, puis e-mails patients au
+// nom de chaque clinique. Gmail par défaut (GMAIL_USER + mot de passe d'application) ; autre fournisseur : SMTP_*.
+//
+// Chaque fonction construit son message (message…, sans envoi) puis le confie à la file d'envoi
+// (services/fileEmails.js), qui applique les plafonds SMTP_MAX_PAR_HEURE / SMTP_MAX_PAR_JOUR et la priorité :
+// e-mails de compte, puis notifications internes, puis e-mails aux patients.
 const transporter = createEmailTransport();
 const senderAddress = () => emailConfiguration().fromAddress;
+
+// Alerte de plafond : envoyée directement (hors file et hors plafond), au plus une fois par heure
+async function alerterPlafond({ enAttente, envoyesHeure, envoyesJour, limites }) {
+    const destinataire = destinataireAlertes();
+    if (!destinataire) return;
+    await transporter.sendMail({
+        from: `"NextClinic Alertes" <${senderAddress()}>`,
+        to: destinataire,
+        subject: `Plafond d'envoi d'e-mails atteint : ${enAttente} en attente`,
+        html: `<p>Le plafond d'envoi d'e-mails de NextClinic est atteint.</p>`
+            + `<p>Envoyés : ${envoyesHeure} / ${limites.parHeure} sur l'heure écoulée, ${envoyesJour} / ${limites.parJour} sur 24 h.</p>`
+            + `<p>${enAttente} e-mail(s) attendent la prochaine fenêtre d'envoi (les e-mails de compte passent en premier).</p>`
+            + `<p>Relevez SMTP_MAX_PAR_HEURE / SMTP_MAX_PAR_JOUR seulement si le quota du compte SMTP le permet.</p>`,
+    });
+}
+
+let file;
+export const fileEmails = () => (file ||= creerFileEmails({ stockage: stockageSequelize(FileEmail), transport: transporter, alerter: alerterPlafond }));
+
+/** Confie un message à la file ; renvoie { id, statut: 'envoye' | 'en_attente' | 'abandonne' } */
+async function envoyer(categorie, message, options) {
+    if (!emailConfigure()) throw serviceError('EMAIL_NOT_CONFIGURED', "Le service d'e-mails n'est pas configuré.");
+    return fileEmails().mettreEnFile(categorie, message, options);
+}
+
+/** Vérification périodique de la file (au démarrage du serveur) : envois en attente, nouveaux essais, purge */
+export function demarrerFileEmails({ intervalleMs = 60 * 1000 } = {}) {
+    if (!emailConfigure()) return null;
+    const passe = async () => {
+        try {
+            await fileEmails().traiter();
+            await fileEmails().purger();
+        } catch (err) {
+            console.error('[EMAIL] File d\'envoi :', err.code || err.message);
+        }
+    };
+    fileEmails().liberer().catch(err => console.error('[EMAIL] File d\'envoi :', err.message)).finally(passe);
+    const minuterie = setInterval(passe, intervalleMs);
+    minuterie.unref?.();
+    return minuterie;
+}
 
 // ══════════════════════════════════════════════════════════════
 // 🔔 NOTIFICATION INTERNE — Nouveau client inscrit
 //    Envoyé automatiquement à GMAIL_USER à chaque inscription
 // ══════════════════════════════════════════════════════════════
-export async function sendNewClientNotification({ prenom, nom, email, clinicName, phone, plan }) {
+export async function sendNewClientNotification(donnees) {
     if (!emailConfigure()) return;
+    try {
+        const resultat = await envoyer('interne', messageNouveauClient(donnees));
+        console.log(`[EMAIL] 🔔 Notification interne (nouveau client: ${donnees.clinicName}) : ${resultat.statut}`);
+    } catch (error) {
+        console.error('[EMAIL] ⚠️ Erreur notification admin:', error.message);
+        // On ne throw pas — l'inscription ne doit pas échouer à cause de la notif admin
+    }
+}
+
+export function messageNouveauClient({ prenom, nom, email, clinicName, phone, plan }) {
     const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL || senderAddress();
 
     const now = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Casablanca' });
@@ -82,19 +141,20 @@ export async function sendNewClientNotification({ prenom, nom, email, clinicName
         `
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`[EMAIL] 🔔 Notification admin envoyée → ${adminEmail} (nouveau client: ${clinicName})`);
-    } catch (error) {
-        console.error('[EMAIL] ⚠️ Erreur notification admin:', error.message);
-        // On ne throw pas — l'inscription ne doit pas échouer à cause de la notif admin
-    }
+    return mailOptions;
 }
 
 /**
- * Envoie un email de bienvenue à un nouvel Administrateur de Clinique
+ * E-mail de compte (priorité haute) : bienvenue d'un nouvel administrateur de clinique, avec son lien
+ * de création du mot de passe. Renvoie { statut } : 'envoye', ou 'en_attente' (plafond atteint ou nouvel essai).
  */
-export async function sendAdminWelcomeEmail({ email, prenom, clinicName, setupLink, finEssai }) {
+export async function sendAdminWelcomeEmail(donnees) {
+    const resultat = await envoyer('compte', messageBienvenueAdmin(donnees));
+    console.log(`[EMAIL] Bienvenue administrateur (#${resultat.id}) : ${resultat.statut}`);
+    return resultat;
+}
+
+export function messageBienvenueAdmin({ email, prenom, clinicName, setupLink, finEssai }) {
     // Fin de l'essai gratuit de 24 h, à l'heure du Maroc (config/trial.js)
     const finEssaiTexte = finEssai
         ? new Date(finEssai).toLocaleString('fr-FR', { timeZone: 'Africa/Casablanca', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
@@ -149,14 +209,7 @@ export async function sendAdminWelcomeEmail({ email, prenom, clinicName, setupLi
         `
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`[EMAIL] ✅ Welcome email sent to Admin: ${email}`);
-        return { success: true };
-    } catch (error) {
-        console.error('[EMAIL] ❌ Error sending welcome email:', error.message);
-        throw new Error(`Échec de l'envoi de l'email de bienvenue à ${email}: ${error.message}`);
-    }
+    return mailOptions;
 }
 
 // ══════════════════════════════════════════════
@@ -180,30 +233,42 @@ function expediteurClinique(clinic) {
 const dateLongue = date => new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const heureCourte = heure => heure?.slice(0, 5) || heure;
 
+// E-mails aux patients : priorité basse, abandonnés s'ils n'ont pas pu partir à temps
+// (plafond atteint) : un rappel après l'heure du rendez-vous n'a plus de sens.
+const dans24h = () => new Date(Date.now() + 24 * 60 * 60 * 1000);
+function debutRdv(date, heureDebut) {
+    const [h = 0, m = 0] = String(heureDebut || '00:00').split(':').map(Number);
+    return new Date(minuitClinique(String(date).slice(0, 10)).getTime() + (h * 60 + m) * 60000);
+}
+
 // 1. Bienvenue patient (création du dossier)
-export async function sendWelcomeEmail({ email, prenom, nom, numeroDossier, clinic }) {
-    return transporter.sendMail({
+export function messageBienvenuePatient({ email, prenom, nom, numeroDossier, clinic }) {
+    return {
         ...expediteurClinique(clinic),
         to: email,
         subject: `Bienvenue à ${clinic?.name || 'la clinique'} 🏥`,
         html: `<p>Bonjour ${prenom} ${nom},</p><p>Votre dossier patient ${numeroDossier} a été créé à ${clinic?.name || 'la clinique'}.</p>`
-    });
+    };
 }
+export const sendWelcomeEmail = donnees => envoyer('patient', messageBienvenuePatient(donnees), { expireLe: dans24h() });
 
 // 2. Confirmation de rendez-vous (à la prise de RDV)
-export async function sendAppointmentConfirmation({ email, prenom, doctorName, date, heureDebut, clinic }) {
-    return transporter.sendMail({
+export function messageConfirmationRdv({ email, prenom, doctorName, date, heureDebut, clinic }) {
+    return {
         ...expediteurClinique(clinic),
         to: email,
         subject: 'Votre rendez-vous 📅',
         html: `<p>Bonjour ${prenom},</p><p>Votre rendez-vous avec ${doctorName} à ${clinic?.name || 'la clinique'} est fixé le ${dateLongue(date)} à ${heureCourte(heureDebut)}.</p>`
-    });
+    };
 }
+export const sendAppointmentConfirmation = donnees => envoyer('patient', messageConfirmationRdv(donnees), { expireLe: debutRdv(donnees.date, donnees.heureDebut) });
 
 // 3. Rappel de rendez-vous (la veille, services/rappels.js)
-export async function sendAppointmentReminder({ email, prenom, doctorName, date, heureDebut, clinic }) {
+export const sendAppointmentReminder = donnees => envoyer('patient', messageRappelRdv(donnees), { expireLe: debutRdv(donnees.date, donnees.heureDebut) });
+
+export function messageRappelRdv({ email, prenom, doctorName, date, heureDebut, clinic }) {
     const contact = [clinic?.phone && `au ${clinic.phone}`, clinic?.email && `à ${clinic.email}`].filter(Boolean).join(' ou ');
-    return transporter.sendMail({
+    return ({
         ...expediteurClinique(clinic),
         to: email,
         subject: `Rappel : votre rendez-vous demain à ${heureCourte(heureDebut)} ⏰`,
@@ -217,7 +282,14 @@ export async function sendAppointmentReminder({ email, prenom, doctorName, date,
 // ══════════════════════════════════════════════════════
 // 3. EMAIL D'INVITATION DU PERSONNEL (DOCTOR, SECRETARY, etc.)
 // ══════════════════════════════════════════════════════
-export async function sendInvitationEmail({ email, prenom, nom, role, clinicName, setupLink }) {
+// E-mail de compte (priorité haute). Renvoie { statut } : 'envoye', ou 'en_attente' (plafond atteint ou nouvel essai).
+export async function sendInvitationEmail(donnees) {
+    const resultat = await envoyer('compte', messageInvitation(donnees));
+    console.log(`[EMAIL] Invitation (#${resultat.id}) : ${resultat.statut}`);
+    return resultat;
+}
+
+export function messageInvitation({ email, prenom, nom, role, clinicName, setupLink }) {
     const roleLabels = {
         doctor: 'Médecin 🩺',
         secretary: 'Secrétaire 📋',
@@ -305,12 +377,5 @@ export async function sendInvitationEmail({ email, prenom, nom, role, clinicName
         `
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`[EMAIL] ✅ Invitation email sent to: ${email}`);
-        return { success: true };
-    } catch (error) {
-        console.error('[EMAIL] ❌ Error sending invitation email:', error.message);
-        throw new Error(`Échec de l'envoi de l'email d'invitation à ${email}: ${error.message}`);
-    }
+    return mailOptions;
 }

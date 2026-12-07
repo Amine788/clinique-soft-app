@@ -21,7 +21,8 @@ const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 export const DB = authorizedTestDatabase(process.env);
 const PORT = parseInt(process.env.TEST_PORT || '3999', 10);
-const JWT_SECRET = 'clinicsoft-tests-secret';
+// Valeur fictive, propre aux tests, assez longue pour le contrôle de production (config/secrets.js)
+export const JWT_SECRET = 'nextclinic-tests-uniquement-secret-fictif-0123456789abcdef';
 
 // Environnement commun au serveur et au processus de test.
 // DATABASE_URL vide : dotenv ne l'écrase pas, et config/database.js choisit alors MySQL.

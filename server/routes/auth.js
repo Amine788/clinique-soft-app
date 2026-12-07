@@ -15,16 +15,17 @@ const router = Router();
 
 const MESSAGE_EMAIL_NON_ENVOYE = "Votre clinique est créée, mais l'e-mail de configuration n'a pas pu être envoyé. Contactez le support NextClinic pour recevoir votre lien d'activation.";
 
-// E-mail de bienvenue avec le lien de création du mot de passe : true s'il est parti.
+// E-mail de bienvenue avec le lien de création du mot de passe : true s'il est parti ou en file d'envoi
+// (plafond atteint ou nouvel essai programmé : il partira en priorité, services/fileEmails.js).
 // Un échec n'annule pas l'inscription, mais la page doit le dire au client (sans lien, pas de connexion possible).
 async function envoyerLienConfiguration({ email, prenom, clinicName, setupLink, finEssai }) {
     if (!emailConfigure()) {
-        console.error('[INSCRIPTION] Envoi d\'e-mails non configuré (GMAIL_USER / GMAIL_APP_PASSWORD) : lien non envoyé à', email);
+        console.error('[INSCRIPTION] Envoi d\'e-mails non configuré (SMTP_* / GMAIL_*) : lien de configuration non envoyé');
         return false;
     }
     try {
-        await sendAdminWelcomeEmail({ email, prenom, clinicName, setupLink, finEssai });
-        return true;
+        const { statut } = await sendAdminWelcomeEmail({ email, prenom, clinicName, setupLink, finEssai });
+        return statut !== 'abandonne';
     } catch (err) {
         console.error('[INSCRIPTION] E-mail de configuration non envoyé :', err.message);
         return false;
