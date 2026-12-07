@@ -31,12 +31,40 @@ Le projet repose sur une architecture moderne de type **MERN/PERN** (avec MySQL/
 C'est le cœur du système SaaS. Plutôt que d'avoir une base de données distincte par clinique (ce qui est coûteux et difficile à maintenir), **toutes les cliniques partagent la même base de données (Isolation Logique)**.
 
 ### Comment ça marche ?
-1. **La clé `clinic_id`** : Presque toutes les tables du système (`users`, `patients`, `rendezvous`, `factures`, etc.) possèdent une colonne `clinic_id`.
-2. **Le Contexte Global (`cls-hooked`)** : Lorsqu'un utilisateur se connecte (ex: un médecin de la Clinique A), le middleware d'authentification extrait son `clinic_id` depuis le Token JWT et le place dans une "boîte invisible" propre à sa requête HTTP (via `cls-hooked`).
-3. **Filtrage Automatique (Hooks Sequelize)** : 
-   - Un Hook global `beforeFind` intercepte **absolument toutes** les requêtes de lecture. Il ajoute silencieusement `WHERE clinic_id = X`.
-   - Un Hook global `beforeValidate` intercepte toutes les créations et ajoute silencieusement le `clinic_id` à la nouvelle donnée.
-4. **Résultat** : Les développeurs n'ont pas besoin de filtrer manuellement dans chaque route. L'isolation est garantie au plus bas niveau de l'ORM. Un médecin de la Clinique A ne pourra **jamais** voir un patient de la Clinique B.
+L'isolation repose sur **deux niveaux** : un filtre explicite dans chaque route, et un filet automatique
+dans l'ORM qui rattrape un filtre oublié. Aucun des deux ne suffit seul.
+
+1. **La clé `clinic_id`** : les tables de données d'une clinique portent une colonne `clinic_id`
+   (`users`, `patients`, `medecins`, `rendez_vous`, `factures`, `prescriptions`, `billing_payments`, accès et journal d'accès…).
+2. **Le contexte de requête (`cls-hooked`)** : `authenticateJWT` relit en base la clinique de l'utilisateur
+   (jamais celle du jeton seul) et la place dans le contexte de la requête (`namespace.run`).
+3. **Filtre explicite dans les routes (obligatoire)** : chaque route filtre par la clinique de l'utilisateur,
+   avec `inClinic` / `byIdInClinic` (`server/services/tenant.js`), `accessQuery` / `scopedByPk` / `updateScoped`
+   (`server/services/patientAccess.js`, qui ajoute aussi `clinic_id` aux `include` qui le portent) ou un
+   `clinic_id: req.user.clinic_id` littéral.
+4. **Filet automatique (`server/config/database.js`)**, posé sur **chaque modèle qui porte `clinic_id`**, pendant
+   la requête d'un utilisateur de clinique :
+   - lectures (`find*`), comptages, `Model.update` et `Model.destroy` en masse : la condition `clinic_id = X`
+     est **ajoutée** (ET) au filtre de la route ; au pire le résultat est vide ;
+   - création : `clinic_id` manquant posé à la clinique de l'utilisateur ;
+   - création, enregistrement ou suppression d'une **instance** d'une autre clinique, ou déplacement d'une ligne
+     vers une autre clinique : refusés (erreur 403 `TENANT_MISMATCH`).
+5. **Ce que le filet ne couvre pas** (d'où le filtre explicite) :
+   - les modèles **sans** `clinic_id` : absences (`absences_medecins`), lignes de facture, soins, constantes et
+     alertes d'hospitalisation, dossier médical. On ne les atteint que **par leur parent filtré** (médecin, facture,
+     hospitalisation, patient de la clinique), jamais par leur seul identifiant ;
+   - les modèles joints par `include` (sauf via `accessQuery`), les agrégats (`sum`, `max`…), le SQL brut ;
+   - le code sans contexte de clinique : super-administrateur, connexion, tâches planifiées (rappels, purges,
+     file d'e-mails), qui lisent volontairement toutes les cliniques.
+6. **Exception explicite** : `{ toutesCliniques: true }` pour les contrôles d'unicité globale (e-mail, matricule).
+
+### Preuve par les tests
+`server/tests/isolation.test.js` établit la liste des modèles portant `clinic_id` **depuis Sequelize** (un nouveau
+modèle sans test fait échouer la suite) et vérifie, pour un utilisateur de la clinique A face aux données de B :
+lecture, comptage, modification et suppression en masse, enregistrement, déplacement, suppression et création
+d'instance ; puis chaque route par identifiant (403/404, aucune ligne de B modifiée) et chaque liste ou tableau
+de bord (aucune donnée de B dans la réponse), y compris pour les modèles sans `clinic_id`.
+`server/tests/cloisonnement.test.js` couvre les cas particuliers (même CIN dans deux cliniques).
 
 ---
 
@@ -109,5 +137,13 @@ Voici les **5 rôles principaux** configurés dans le projet :
 ## 5. Fonctionnalités Avancées
 
 - **Temps réel** : Grâce à `Socket.io`, lorsqu'une secrétaire ajoute un patient en salle d'attente, le médecin voit son tableau de bord se mettre à jour instantanément sans rafraîchir la page.
-- **Jobs Automatisés** : Un *Scheduler* tourne en arrière-plan pour envoyer des rappels de rendez-vous par email (via Resend/SMTP) tous les matins à 09h00.
+- **Jobs Automatisés** : une vérification horaire envoie les rappels de rendez-vous de la veille, à partir de 9 h (heure de la clinique).
+- **E-mails et plafonds d'envoi** : tout e-mail passe par une file (`file_emails`, `server/services/fileEmails.js`).
+  - Plafonds `SMTP_MAX_PAR_HEURE` et `SMTP_MAX_PAR_JOUR`, sur fenêtres glissantes.
+  - Ordre d'envoi : e-mails de compte (activation, mot de passe, invitation), puis notifications internes, puis e-mails aux patients.
+  - Une réserve (`SMTP_RESERVE_COMPTES_POURCENT`) est interdite aux e-mails patients, pour qu'un lien d'activation puisse toujours partir.
+  - Au-delà du plafond, les e-mails attendent la fenêtre suivante et `ADMIN_NOTIFICATION_EMAIL` est alerté, au plus une fois par heure.
+  - Un rappel qui n'a pas pu partir avant l'heure du rendez-vous est abandonné.
+  - Le contenu de chaque e-mail est effacé dès son envoi ou son abandon, et les lignes sont purgées après 30 jours.
+- **Secrets propres à NextClinic** : `JWT_SECRET`, compte d'envoi et domaine ne sont jamais partagés avec un autre produit. En production, l'API refuse de démarrer si `JWT_SECRET` est absent, connu ou fait moins de 32 caractères (`server/config/secrets.js`).
 - **Stockage de fichiers** : Les profils, les scanners (CIN) et autres fichiers sont stockés en local dans le dossier `/server/uploads/` et servis de manière statique par Express.
