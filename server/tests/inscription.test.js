@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
-import { resetDatabase, startServer, loadModels, client } from './helpers.js';
+import { resetDatabase, startServer, loadModels, client, JWT_SECRET } from './helpers.js';
 
 // Mot de passe choisi par l'admin dans les tests du lien de configuration (valeur de test)
 const NOUVEAU_MDP = 'Nouveau-Mdp-2026';
@@ -60,7 +60,7 @@ test('Inscription : la clinique est créée et la page sait que l’e-mail de co
 });
 
 // Lien de l'e-mail de bienvenue, signé comme par le serveur (secret des tests, helpers.js)
-const lienBienvenue = (payload) => jwt.sign(payload, 'clinicsoft-tests-secret', { expiresIn: '24h' });
+const lienBienvenue = (payload) => jwt.sign(payload, JWT_SECRET, { expiresIn: '24h' });
 
 for (const [route, corps, jeton] of [
     ['/api/auth/register-clinic', { clinicName: 'Clinique Parcours 1', clinicType: 'generale', ownerName: 'Amal Parcours', email: 'amal.parcours@test.test' },

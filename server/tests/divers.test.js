@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { jourClinique } from '../services/dates.js';
-import { resetDatabase, startServer, loadModels, seedClinic, createRdv, client } from './helpers.js';
+import { resetDatabase, startServer, loadModels, seedClinic, createRdv, client, JWT_SECRET } from './helpers.js';
 
 let server, m, A, B;
 
@@ -51,7 +51,7 @@ test('B2 : check-cin renvoie allergies et groupe sanguin', async () => {
 });
 
 test('B9 : un jeton expiré ou invalide donne 401', async () => {
-    const expire = jwt.sign({ id: A.users.admin.id, role: 'admin', clinic_id: A.clinic.id }, 'clinicsoft-tests-secret', { expiresIn: -10 });
+    const expire = jwt.sign({ id: A.users.admin.id, role: 'admin', clinic_id: A.clinic.id }, JWT_SECRET, { expiresIn: -10 });
     for (const token of [expire, 'pas-un-jeton']) {
         const r = await fetch(`${server.base}/api/patients`, { headers: { Authorization: `Bearer ${token}` } });
         assert.equal(r.status, 401);

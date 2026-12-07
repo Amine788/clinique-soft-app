@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { jourClinique, premierDuMois } from '../services/dates.js';
-import { resetDatabase, startServer, loadModels, seedClinic, client, createRdv, createHospitalisation } from './helpers.js';
+import { resetDatabase, startServer, loadModels, seedClinic, client, createRdv, createHospitalisation, JWT_SECRET } from './helpers.js';
 
 let server, m, A, B;
 
@@ -72,7 +72,7 @@ test('P6 : la liste des patients expose createdAt', async () => {
 test('P11 : l’activation du compte renvoie le même utilisateur que la connexion (doctorId)', async () => {
     // Compte en attente d'activation, comme après une invitation (mot de passe pas encore défini)
     await A.users.doctor.update({ statut: 'inactif', passwordHash: 'PENDING_INVITE' });
-    const token = jwt.sign({ userId: A.users.doctor.id }, 'clinicsoft-tests-secret', { expiresIn: '1h' });
+    const token = jwt.sign({ userId: A.users.doctor.id }, JWT_SECRET, { expiresIn: '1h' });
     const r = await client(server.base)('POST', '/api/auth/setup-password', { token, password: 'secret123' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.user.doctorId, A.medecin.id);
