@@ -80,7 +80,7 @@ router.post('/users/invite', async (req, res) => {
 
         // Envoyer l'email d'invitation
         const { sendInvitationEmail } = await import('../../services/emailService.js');
-        await sendInvitationEmail({
+        const { statut } = await sendInvitationEmail({
             email,
             prenom: newUser.prenom,
             nom: newUser.nom,
@@ -91,7 +91,11 @@ router.post('/users/invite', async (req, res) => {
 
         res.json({
             success: true,
-            message: `Invitation envoyée avec succès à ${name} (${email})`
+            emailStatut: statut,
+            // Plafond d'envoi atteint : l'invitation part en priorité dès la prochaine fenêtre (services/fileEmails.js)
+            message: statut === 'envoye'
+                ? `Invitation envoyée avec succès à ${name} (${email})`
+                : `Invitation enregistrée pour ${name} (${email}) : l'e-mail partira dans les prochaines minutes.`
         });
 
     } catch (error) {

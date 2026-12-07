@@ -23,6 +23,7 @@ import { Absence } from './absence.js';
 import { SessionRevoquee } from './sessionRevoquee.js';
 import './associations.js';
 import { BillingPayment } from './billingPayment.js';
+import { FileEmail } from './fileEmail.js';
 
 // Le filet multi-clinique (lectures, comptages, écritures, clinique par défaut à la création) est posé
 // modèle par modèle dans config/database.js, sur tout modèle qui porte clinic_id.
@@ -32,6 +33,6 @@ export {
     RendezVous, Pointage, Chambre, ProduitPharmacie, ExamenCatalog, ExamenPatient,
     Facture, LigneFacture, Absence,
     Hospitalisation, HospitalisationSoin, HospitalisationVital, HospitalisationAlerte,
-    SessionRevoquee, BillingPayment
+    SessionRevoquee, BillingPayment, FileEmail
 };
 export default sequelize;

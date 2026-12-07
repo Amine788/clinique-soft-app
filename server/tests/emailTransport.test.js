@@ -56,18 +56,20 @@ test('E-mails : port invalide refusé et erreur SMTP sans divulguer le secret', 
     });
 });
 
-test('E-mails : modèles de bienvenue, invitation et rappel utilisent le transport configuré', async t => {
+test('E-mails : modèles de bienvenue, invitation et rappel avec l’expéditeur propre à NextClinic', async t => {
     const keys = ['GMAIL_USER', 'GMAIL_APP_PASSWORD', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_HOST', 'SMTP_PORT', 'EMAIL_FROM'];
     const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
     Object.assign(process.env, { ...gmail, SMTP_USER: '', SMTP_PASSWORD: '', SMTP_HOST: '', SMTP_PORT: '587', EMAIL_FROM: '' });
     t.after(() => { for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; } });
-    const sent = [];
-    t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: async message => { sent.push(message); return { messageId: 'test' }; } }));
+    t.mock.method(nodemailer, 'createTransport', () => assert.fail('aucun envoi direct : tout passe par la file (tests/fileEmails.test.js)'));
+    // Messages construits sans envoi ; l'envoi passe par la file d'envoi (plafonds et priorités)
     const email = await import('../services/emailService.js?transport-test');
     const clinic = { name: 'Clinique de test', email: 'accueil@nextclinic.test' };
-    await email.sendAdminWelcomeEmail({ email: 'admin@example.invalid', prenom: 'Test', clinicName: clinic.name, setupLink: 'https://nextclinic.test/setup?token=fictif' });
-    await email.sendInvitationEmail({ email: 'doctor@example.invalid', prenom: 'Test', role: 'doctor', clinicName: clinic.name, setupLink: 'https://nextclinic.test/setup?token=fictif' });
-    await email.sendAppointmentReminder({ email: 'patient@example.invalid', prenom: 'Test', doctorName: 'Dr Test', date: '2026-12-01', heureDebut: '10:00:00', clinic });
+    const sent = [
+        email.messageBienvenueAdmin({ email: 'admin@example.invalid', prenom: 'Test', clinicName: clinic.name, setupLink: 'https://nextclinic.test/setup?token=fictif' }),
+        email.messageInvitation({ email: 'doctor@example.invalid', prenom: 'Test', role: 'doctor', clinicName: clinic.name, setupLink: 'https://nextclinic.test/setup?token=fictif' }),
+        email.messageRappelRdv({ email: 'patient@example.invalid', prenom: 'Test', doctorName: 'Dr Test', date: '2026-12-01', heureDebut: '10:00:00', clinic }),
+    ];
     assert.equal(sent.length, 3);
     assert.ok(sent[0].html.includes('https://nextclinic.test/setup?token=fictif'));
     assert.ok(sent[1].html.includes('https://nextclinic.test/setup?token=fictif'));
